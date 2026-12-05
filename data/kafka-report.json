@@ -1,0 +1,8 @@
+{
+  "topic": "sim-snapshots-4b34d237",
+  "partitions": 3,
+  "sent": 2688,
+  "received": 2688,
+  "missing_snapshots": 87,
+  "matches_original_snapshots": true
+}

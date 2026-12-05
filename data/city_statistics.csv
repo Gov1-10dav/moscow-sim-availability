@@ -1,0 +1,8 @@
+indicator,period,value,unit,source_url
+season_total,2021,8.6,млн поездок,https://i.transport.mos.ru/flyover/kicksharing
+season_total,2024,70,млн поездок,https://transport.mos.ru/mostrans/all_news/122222
+season_total,2025,71,млн поездок,https://transport.mos.ru/mostrans/all_news/127688
+daily_mean,Весь сезон,35,тыс. поездок в сутки,https://i.transport.mos.ru/flyover/kicksharing
+daily_mean,Август,59,тыс. поездок в сутки,https://i.transport.mos.ru/flyover/kicksharing
+peak_day,14 августа 2021,81000,поездок за день,https://i.transport.mos.ru/flyover/kicksharing
+month_total,Август 2021,1.8,млн поездок,https://i.transport.mos.ru/flyover/kicksharing

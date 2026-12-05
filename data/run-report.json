@@ -1,0 +1,29 @@
+{
+  "spark_version": "3.5.8",
+  "java_version": "17.0.21.1",
+  "python_version": "3.14.4",
+  "master": "local[4]",
+  "input_source": "Kafka CSV",
+  "runs": [
+    {
+      "copies": 1,
+      "input_rows": 2688,
+      "planned_point_time_radius_rows": 16128,
+      "output_groups": 72,
+      "parquet_bytes": 60145,
+      "parquet_write_sec": 13.939,
+      "parquet_read_and_compute_sec": 5.392,
+      "matches_original_experiment": true
+    },
+    {
+      "copies": 1000,
+      "input_rows": 2688000,
+      "planned_point_time_radius_rows": 16128000,
+      "output_groups": 72,
+      "parquet_bytes": 1148356,
+      "parquet_write_sec": 11.872,
+      "parquet_read_and_compute_sec": 4.9,
+      "matches_original_experiment": true
+    }
+  ]
+}

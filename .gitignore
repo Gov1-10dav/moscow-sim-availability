@@ -1,0 +1,10 @@
+.local/
+.venv/
+__pycache__/
+*.pyc
+.env
+demo-run/
+runtime/
+*.sqlite
+*.sqlite-*
+~$*.docx
