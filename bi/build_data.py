@@ -15,10 +15,12 @@ def build_database(path, model_metrics):
     with sqlite3.connect(path) as con:
         con.executescript('''
             DROP TABLE IF EXISTS city_seasons;
+            DROP TABLE IF EXISTS city_totals_2021;
             DROP TABLE IF EXISTS city_averages;
             DROP TABLE IF EXISTS city_peak;
             DROP TABLE IF EXISTS availability;
             CREATE TABLE city_seasons (season TEXT, trips_m REAL, source TEXT);
+            CREATE TABLE city_totals_2021 (period TEXT, trips_m REAL, source TEXT);
             CREATE TABLE city_averages (period TEXT, daily_k INTEGER, source TEXT);
             CREATE TABLE city_peak (day TEXT, trips INTEGER, source TEXT);
             CREATE TABLE availability (
@@ -29,13 +31,23 @@ def build_database(path, model_metrics):
         with (PROJECT / 'data/city_statistics.csv').open(encoding='utf-8', newline='') as source:
             city = list(csv.DictReader(source))
         for table, measure, convert in [
-            ('city_seasons', 'season_total', float), ('city_averages', 'daily_mean', int),
-            ('city_peak', 'peak_day', int),
+            ('city_seasons', 'season_total', float), ('city_peak', 'peak_day', int),
         ]:
             con.executemany(f'INSERT INTO {table} VALUES (?,?,?)', [
                 (r['period'], convert(r['value']), r['source_url'])
                 for r in city if r['indicator'] == measure
             ])
+        average_periods = {'Август': 'Август (31 день)', 'Весь сезон': 'Сезон (апрель–ноябрь)'}
+        con.executemany('INSERT INTO city_averages VALUES (?,?,?)', [
+            (average_periods[r['period']], int(r['value']), r['source_url'])
+            for r in city if r['indicator'] == 'daily_mean'
+        ])
+        con.executemany('INSERT INTO city_totals_2021 VALUES (?,?,?)', [
+            ('Весь сезон' if r['indicator'] == 'season_total' else 'Август',
+             float(r['value']), r['source_url'])
+            for r in city
+            if (r['indicator'], r['period']) in {('season_total', '2021'), ('month_total', 'Август 2021')}
+        ])
         with model_metrics.open(encoding='utf-8-sig', newline='') as source:
             reader = csv.reader(source, delimiter=';')
             next(reader)

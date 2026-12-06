@@ -23,6 +23,7 @@ USER = 'course'
 BEFORE = '100.0 * SUM(before_count) / NULLIF(SUM(valid), 0)'
 AFTER = '100.0 * SUM(after_count) / NULLIF(SUM(valid), 0)'
 CHANGE = '100.0 * (SUM(after_count) - SUM(before_count)) / NULLIF(SUM(valid), 0)'
+COMPLETENESS = '100.0 * SUM(valid) / NULLIF(SUM(planned), 0)'
 
 
 def column(name, label):
@@ -67,8 +68,11 @@ def physical_dataset(database, table, column_labels):
     return dataset
 
 
-def chart(dataset, name, viz, fields, metrics, params, filters=None):
-    plot = one_or_new(Slice, slice_name=name)
+def chart(dataset, name, viz, fields, metrics, params, *, previous=None):
+    plot = db.session.execute(select(Slice).filter_by(slice_name=name)).scalar_one_or_none()
+    if plot is None:
+        plot = one_or_new(Slice, slice_name=previous or name)
+        plot.slice_name = name
     plot.datasource_id = dataset.id
     plot.datasource_type = 'table'
     plot.datasource_name = dataset.table_name
@@ -78,7 +82,7 @@ def chart(dataset, name, viz, fields, metrics, params, filters=None):
             'time_range': 'No filter', 'adhoc_filters': [], 'row_limit': 1000, **params}
     plot.params = json.dumps(form, ensure_ascii=False)
     query = {'time_range': 'No filter', 'columns': fields, 'metrics': metrics, 'row_limit': 1000,
-             'filters': filters or [], 'extras': {'having': '', 'where': ''},
+             'filters': [], 'extras': {'having': '', 'where': ''},
              'orderby': [], 'post_processing': []}
     plot.query_context = json.dumps({
         'datasource': {'id': dataset.id, 'type': 'table'}, 'force': False,
@@ -91,17 +95,22 @@ def chart(dataset, name, viz, fields, metrics, params, filters=None):
     return plot
 
 
-def bars(dataset, name, axis, metrics, *, digits=',.0f', order=None):
+def bars(dataset, name, axis, metrics, *, x_title, y_title, digits=',.0f',
+         upper=None, previous=None):
     return chart(dataset, name, 'echarts_timeseries_bar', [axis], metrics, {
         'x_axis': axis, 'metrics': metrics, 'groupby': [], 'x_axis_sort_asc': True,
-        'x_axis_sort_series': order or 'name', 'show_legend': len(metrics) > 1, 'show_value': True,
-        'y_axis_format': digits, 'y_axis_bounds': [0, None], 'color_scheme': 'supersetColors',
+        'sort_series_type': 'name', 'sort_series_ascending': True,
+        'show_legend': len(metrics) > 1, 'show_value': True,
+        'x_axis_force_categorical': True, 'x_axis_title': f'X — {x_title}', 'x_axis_title_margin': 30,
+        'y_axis_title': f'Y — {y_title}', 'y_axis_title_margin': 45, 'y_axis_title_position': 'Left',
+        'y_axis_format': digits, 'y_axis_bounds': [0, upper], 'truncate_y_axis': upper is not None,
+        'color_scheme': 'supersetColors',
         'rich_tooltip': True, 'show_empty_columns': True, 'reduce_x_ticks': False,
         'showTooltipTotal': False, 'tooltipSortByMetric': False,
-    })
+    }, previous=previous)
 
 
-def board(name, slug, rows, intro, filters=None):
+def board(name, slug, rows, intro, filters=None, *, intro_height=16, notes_before=None):
     dashboard = one_or_new(Dashboard, slug=slug)
     dashboard.dashboard_title = name
     dashboard.owners = [g.user]
@@ -111,15 +120,23 @@ def board(name, slug, rows, intro, filters=None):
     grid = {
         'DASHBOARD_VERSION_KEY': 'v2',
         'ROOT_ID': {'id': 'ROOT_ID', 'type': 'ROOT', 'children': ['GRID_ID']},
-        'GRID_ID': {'id': 'GRID_ID', 'type': 'GRID', 'children': ['ROW-intro'], 'parents': ['ROOT_ID']},
+        'GRID_ID': {'id': 'GRID_ID', 'type': 'GRID', 'children': [], 'parents': ['ROOT_ID']},
         'HEADER_ID': {'id': 'HEADER_ID', 'type': 'HEADER', 'meta': {'text': name}},
-        'ROW-intro': {'id': 'ROW-intro', 'type': 'ROW', 'children': ['MARKDOWN-intro'],
-                      'parents': base, 'meta': {'background': 'BACKGROUND_TRANSPARENT'}},
-        'MARKDOWN-intro': {'id': 'MARKDOWN-intro', 'type': 'MARKDOWN', 'children': [],
-                           'parents': [*base, 'ROW-intro'],
-                           'meta': {'width': 12, 'height': 9, 'code': intro}},
     }
+
+    def add_note(key, text, height):
+        row_key, note_key = f'ROW-{key}', f'MARKDOWN-{key}'
+        grid['GRID_ID']['children'].append(row_key)
+        grid[row_key] = {'id': row_key, 'type': 'ROW', 'children': [note_key], 'parents': base,
+                         'meta': {'background': 'BACKGROUND_TRANSPARENT'}}
+        grid[note_key] = {'id': note_key, 'type': 'MARKDOWN', 'children': [], 'parents': [*base, row_key],
+                          'meta': {'width': 12, 'height': height, 'code': text}}
+
+    add_note('intro', intro, intro_height)
+    notes_before = notes_before or {}
     for i, row in enumerate(rows):
+        if i in notes_before:
+            add_note(f'note-{i}', notes_before[i], 11)
         row_key = f'ROW-sim-{i}'
         grid['GRID_ID']['children'].append(row_key)
         grid[row_key] = {'id': row_key, 'type': 'ROW', 'children': [], 'parents': base,
@@ -140,11 +157,12 @@ def board(name, slug, rows, intro, filters=None):
     return dashboard
 
 
-def native_filters(dataset, plots):
+def native_filters(dataset, plots, *, all_radii):
     filters = []
     for name, label, default in [('zone', 'Условная зона', 'Жилая зона'),
                                  ('radius_m', 'Радиус, м', 300),
                                  ('day_type', 'Тип дня', 'Будни')]:
+        excluded = [all_radii.id] if name == 'radius_m' else []
         configuration = {
             'id': f'NATIVE_FILTER-sim-{name}', 'name': label, 'filterType': 'filter_select',
             'targets': [{'datasetId': dataset.id, 'column': {'name': name}}],
@@ -154,11 +172,94 @@ def native_filters(dataset, plots):
             },
             'controlValues': {'enableEmptyFilter': False, 'defaultToFirstItem': False,
                               'multiSelect': False, 'searchAllOptions': False, 'inverseSelection': False},
-            'cascadeParentIds': [], 'scope': {'rootPath': ['ROOT_ID'], 'excluded': []},
-            'type': 'NATIVE_FILTER', 'chartsInScope': [plot.id for plot in plots], 'tabsInScope': [],
+            'cascadeParentIds': [], 'scope': {'rootPath': ['ROOT_ID'], 'excluded': excluded},
+            'type': 'NATIVE_FILTER', 'chartsInScope': [plot.id for plot in plots if plot.id not in excluded],
+            'tabsInScope': [],
         }
         filters.append(configuration)
     return filters
+
+
+def city_dashboard(database):
+    totals = physical_dataset(database, 'city_totals_2021', {'period': 'Период', 'trips_m': 'Поездки, млн'})
+    seasons = physical_dataset(database, 'city_seasons', {'season': 'Год сезона', 'trips_m': 'Поездки, млн'})
+    means = physical_dataset(database, 'city_averages', {'period': 'Период', 'daily_k': 'Поездки в сутки, тыс.'})
+    peak = physical_dataset(database, 'city_peak', {'day': 'Дата', 'trips': 'Поездки за день'})
+    comparison = bars(totals, '2021 год. Сколько поездок было за август и за весь сезон', 'period',
+                      [column('trips_m', 'Поездки, млн')], digits=',.1~f',
+                      x_title='Период 2021 года', y_title='Поездки за период, млн')
+    trend = bars(seasons, 'Всего поездок за сезон: 2021, 2024 и 2025', 'season',
+                 [column('trips_m', 'Поездки, млн')], digits=',.1~f',
+                 x_title='Год сезона', y_title='Поездки за сезон, млн',
+                 previous='Число поездок за сезон, млн')
+    average = bars(means, '2021 год. Сколько поездок было в среднем за одни сутки', 'period',
+                   [column('daily_k', 'Поездки в сутки, тыс.')],
+                   x_title='Дни, по которым считали среднее', y_title='Среднее за сутки, тыс. поездок',
+                   previous='Среднее число поездок в сутки в 2021 году, тыс.')
+    peak_metric = sql_metric('MAX(trips)', 'Поездки за 14 августа', 'peak_day')
+    day = chart(peak, 'Рекорд за одни сутки', 'big_number_total', [], [peak_metric], {
+        'metric': peak_metric, 'subheader': 'поездок за 14 августа 2021 года',
+        'y_axis_format': ',d', 'header_font_size': 0.30, 'subheader_font_size': 0.15,
+    }, previous='Пик сезона 2021')
+    return board(
+        'Кикшеринг в Москве', 'sim-city',
+        [[(comparison, 12)], [(average, 8), (day, 4)], [(trend, 12)]],
+        '**Сезон включает август.** В 2021 году за весь сезон состоялось **8,6 млн поездок**, '
+        'из них **1,8 млн** в августе. Итоги приведены по опубликованным округлённым значениям.\n\n'
+        f'[Исследование за 2021 год]({SOURCES[2021]}) · [2024 год]({SOURCES[2024]}) · '
+        f'[2025 год]({SOURCES[2025]})',
+        intro_height=13,
+        notes_before={
+            1: '**Почему среднее в августе выше?** В августе было **59 тыс. поездок за день** '
+               'в среднем. При подсчёте среднего за весь сезон учитываются и менее активные дни '
+               'других месяцев, поэтому среднее ниже — **35 тыс. за день**.',
+        },
+    )
+
+
+def model_dashboard(database):
+    availability = physical_dataset(
+        database, 'availability',
+        {'zone': 'Зона', 'day_type': 'Тип дня', 'time_window': 'Временное окно',
+         'radius_m': 'Радиус, м', 'planned': 'Плановые пары', 'valid': 'Валидные пары',
+         'before_count': 'Доступно до', 'after_count': 'Доступно после'},
+    )
+    profile = bars(availability, 'Доступность до и после переноса по времени суток', 'time_window', [
+        sql_metric(BEFORE, 'До переноса', 'before_pct'), sql_metric(AFTER, 'После переноса', 'after_pct'),
+    ], x_title='Время суток', y_title='Доступные пары, %', digits=',.2~f', upper=100,
+        previous='Доступность по временным окнам')
+    radius = bars(availability, 'Влияние радиуса на эффект переноса', 'radius_m', [
+        sql_metric(CHANGE, 'Прирост, п. п.', 'gain'),
+    ], x_title='Радиус поиска, м', y_title='Прирост, п. п.', digits=',.2~f')
+    completeness = bars(availability, 'Полнота наблюдений по времени суток', 'time_window', [
+        sql_metric(COMPLETENESS, 'Валидные от запланированных, %', 'completeness'),
+    ], x_title='Время суток', y_title='Валидные пары, %', digits=',.1~f', upper=100)
+    detail_measures = [
+        sql_metric('SUM(valid)', 'Валидные пары', 'valid'),
+        sql_metric('SUM(before_count)', 'Доступно до', 'before_count'),
+        sql_metric('SUM(after_count)', 'Доступно после', 'after_count'),
+        sql_metric(BEFORE, 'До, %', 'before_pct'), sql_metric(AFTER, 'После, %', 'after_pct'),
+        sql_metric(CHANGE, 'Прирост, п. п.', 'gain'),
+    ]
+    detail = chart(availability, 'Проверка расчёта по числу наблюдений', 'table', ['time_window'], detail_measures,
+                   {'query_mode': 'aggregate', 'groupby': ['time_window'], 'metrics': detail_measures,
+                    'order_by_cols': [], 'table_timestamp_format': 'smart_date', 'include_search': False,
+                    'show_cell_bars': False, 'color_pn': False,
+                    'column_config': {name: {'d3NumberFormat': ',.2f'} for name in
+                                      ('До, %', 'После, %', 'Прирост, п. п.')}},
+                   previous='Парные результаты сравнения')
+    return board(
+        'Доступность СИМ по данным модели', 'sim-availability',
+        [[(profile, 12)], [(radius, 6), (completeness, 6)], [(detail, 12)]],
+        '**Имитационный эксперимент.** Доступность — доля валидных проверок, в которых '
+        'в заданном радиусе есть хотя бы один свободный самокат. Валидная проверка — та, для которой '
+        'известно состояние парка. Полнота показывает долю таких проверок от всех запланированных.\n\n'
+        '**Влияние радиуса** сравнивает 150, 300 и 500 м сразу по всем временным окнам '
+        'выбранного типа дня и зоны. Остальные графики и таблица показывают выбранный радиус. '
+        'При 500 м обе контрольные точки охватывают все площадки, поэтому прирост равен нулю.',
+        native_filters(availability, [profile, radius, completeness, detail], all_radii=radius),
+        intro_height=17,
+    )
 
 
 def seed():
@@ -181,53 +282,11 @@ def seed():
         database.expose_in_sqllab = False
         db.session.flush()
 
-        seasons = physical_dataset(database, 'city_seasons', {'season': 'Сезон', 'trips_m': 'Млн поездок'})
-        means = physical_dataset(database, 'city_averages', {'period': 'Период', 'daily_k': 'Тысяч в сутки'})
-        peak = physical_dataset(database, 'city_peak', {'day': 'Дата', 'trips': 'Поездки за день'})
-        availability = physical_dataset(database, 'availability',
-                                        {'zone': 'Зона', 'day_type': 'Тип дня', 'time_window': 'Временное окно',
-                                         'radius_m': 'Радиус, м', 'planned': 'Плановые пары',
-                                         'valid': 'Валидные пары', 'before_count': 'Доступно до',
-                                         'after_count': 'Доступно после'})
-        one = bars(seasons, 'Число поездок за сезон, млн', 'season', [column('trips_m', 'Млн поездок')], digits=',.1f')
-        two = bars(means, 'Среднее число поездок в сутки в 2021 году, тыс.', 'period',
-                   [column('daily_k', 'Тысяч поездок в сутки')])
-        max_metric = sql_metric('MAX(trips) / 1000.0', 'Тысяч поездок 14 августа', 'peak_day')
-        three = chart(peak, 'Пик сезона 2021', 'big_number_total', [], [max_metric],
-                      {'metric': max_metric, 'subheader': 'тыс. поездок за 14 августа 2021 года',
-                       'y_axis_format': 'd', 'header_font_size': 0.35, 'subheader_font_size': 0.15})
-        city = board(
-            'Кикшеринг в Москве', 'sim-city',
-            [[(one, 12)], [(two, 8), (three, 4)]],
-            'Сезонные итоги показаны в миллионах поездок. В отдельном графике сравниваются два '
-            'среднесуточных показателя за 2021 год. Карточка пика показывает поездки за конкретный день. '
-            f'[Исследование за 2021 год]({SOURCES[2021]}) · [2024 год]({SOURCES[2024]}) · '
-            f'[2025 год]({SOURCES[2025]})',
-        )
-
-        measures = [sql_metric(BEFORE, 'До, %', 'before_pct'), sql_metric(AFTER, 'После, %', 'after_pct')]
-        profile = bars(availability, 'Доступность по временным окнам', 'time_window', measures, digits=',.1f')
-        detail_measures = [
-            sql_metric('SUM(valid)', 'Валидные пары', 'valid'),
-            sql_metric('SUM(before_count)', 'Доступно до', 'before_count'),
-            sql_metric('SUM(after_count)', 'Доступно после', 'after_count'),
-            *measures, sql_metric(CHANGE, 'Прирост, п. п.', 'gain'),
-        ]
-        detail = chart(availability, 'Парные результаты сравнения', 'table', ['time_window'], detail_measures,
-                       {'query_mode': 'aggregate', 'groupby': ['time_window'], 'metrics': detail_measures,
-                        'order_by_cols': [], 'table_timestamp_format': 'smart_date', 'include_search': False,
-                        'show_cell_bars': False, 'color_pn': False,
-                        'column_config': {name: {'d3NumberFormat': ',.2f'} for name in
-                                          ('До, %', 'После, %', 'Прирост, п. п.')}})
-        model = board(
-            'Доступность СИМ по данным модели', 'sim-availability',
-            [[(profile, 12)], [(detail, 12)]],
-            'Здесь используются синтетические снимки. Доступность рассчитана как доля валидных пар '
-            'с хотя бы одним доступным самокатом. Разница между сценариями измеряется в процентных пунктах.',
-            native_filters(availability, [profile, detail]),
-        )
+        city = city_dashboard(database)
+        model = model_dashboard(database)
         db.session.commit()
-        print(json.dumps({'dashboards': [city.slug, model.slug], 'charts': [one.id, two.id, three.id, profile.id, detail.id]}))
+        print(json.dumps({'dashboards': [city.slug, model.slug],
+                          'charts': [plot.id for plot in [*city.slices, *model.slices]]}))
 
 
 if __name__ == '__main__':
