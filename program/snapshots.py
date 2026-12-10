@@ -4,10 +4,13 @@ from random import Random
 from experiment import poisson, rates
 
 
+# FIELDS -> порядок полей в сообщении Kafka и в строке CSV
 FIELDS = ('slot', 'zone', 'weekend', 'period', 'west', 'center', 'east')
 SNAPSHOT_COUNT = 28 * 4 * 8 * len(rates)
 
 
+# создаём по снимку для каждой зоны в каждый запланированный момент
+# None в трёх полях площадок -> состояние парка в этот момент неизвестно
 def original_snapshots():
     """Yield every planned zone-time snapshot, including explicit gaps."""
     rng = Random(214)
@@ -23,6 +26,8 @@ def original_snapshots():
                     yield slot, zone, weekend, period, *counts
 
 
+# сохраняем снимки в новый CSV без заголовка. Spark сам задаёт имена полей
+# path -> путь к файлу. snapshots -> строки, которые нужно записать
 def write_snapshots(path, snapshots):
     with path.open('x', encoding='utf-8', newline='') as stream:
         csv.writer(stream).writerows(snapshots)

@@ -1,4 +1,5 @@
 #!/bin/sh
+# готовим окружение, создаём учебные дашборды и запускаем Superset
 set -eu
 
 project=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -9,6 +10,7 @@ export SIM_BI_RUNTIME="$runtime"
 export SUPERSET_CONFIG_PATH="$project/superset_config.py"
 export FLASK_APP=superset
 python=${SIM_BI_PYTHON:-"$runtime/venv/bin/python"}
+# если окружение ещё не создано, ставим зависимости из requirements.txt
 if [ ! -x "$python" ]; then
     command -v uv >/dev/null || {
         printf '%s\n' 'Install uv or set SIM_BI_PYTHON to a Python environment with the BI requirements.' >&2
@@ -18,6 +20,7 @@ if [ ! -x "$python" ]; then
     uv pip install --python "$python" -r "$project/requirements.txt"
 fi
 
+# создаём ключ и пароль для локального запуска при первом старте
 "$python" - "$runtime" <<'PY'
 import secrets
 import sys
@@ -33,6 +36,7 @@ for filename, size in [('secret', 48), ('password', 18)]:
         pass
 PY
 launcher="$(dirname -- "$python")/superset"
+# подготавливаем служебную базу Superset и загружаем настройки дашбордов
 "$launcher" db upgrade
 "$launcher" init
 "$python" "$project/seed_dashboards.py"

@@ -11,6 +11,8 @@ SOURCES = {
 }
 
 
+# собираем таблицы для Superset из городского CSV и результатов модели
+# path -> файл SQLite. model_metrics -> CSV со счётчиками Spark
 def build_database(path, model_metrics):
     with sqlite3.connect(path) as con:
         con.executescript('''
@@ -30,6 +32,7 @@ def build_database(path, model_metrics):
         ''')
         with (PROJECT / 'data/city_statistics.csv').open(encoding='utf-8', newline='') as source:
             city = list(csv.DictReader(source))
+        # сезонные суммы, средние за день и максимум за сутки идут в разные таблицы
         for table, measure, convert in [
             ('city_seasons', 'season_total', float), ('city_peak', 'peak_day', int),
         ]:
@@ -48,6 +51,7 @@ def build_database(path, model_metrics):
             for r in city
             if (r['indicator'], r['period']) in {('season_total', '2021'), ('month_total', 'Август 2021')}
         ])
+        # берём исходные счётчики, чтобы Superset пересчитывал доли после фильтрации
         with model_metrics.open(encoding='utf-8-sig', newline='') as source:
             reader = csv.reader(source, delimiter=';')
             next(reader)

@@ -11,6 +11,8 @@ from uuid import uuid4
 from snapshots import FIELDS, original_snapshots, write_snapshots
 
 
+# запускаем штатный скрипт Kafka и получаем его вывод
+# home -> путь к Kafka. name -> часть имени команды. data -> данные для отправителя
 def tool(home, name, *args, data=None, timeout=90, check=True):
     return subprocess.run(
         [str(home / 'bin' / f'kafka-{name}.sh'), *args],
@@ -18,6 +20,8 @@ def tool(home, name, *args, data=None, timeout=90, check=True):
     )
 
 
+# собираем настройки одного локального процесса Kafka с двумя ролями
+# broker_port -> порт для отправителя и получателя. controller_port -> порт управления
 def config_text(log_dir, broker_port, controller_port):
     settings = {
         'process.roles': 'broker,controller',
@@ -38,6 +42,8 @@ def config_text(log_dir, broker_port, controller_port):
     return ''.join(f'{key}={value}\n' for key, value in settings.items())
 
 
+# ждём, пока брокер сможет ответить на запрос списка тем
+# log_path -> журнал запуска, который поможет найти причину ошибки
 def wait_for_broker(home, broker, address, log_path):
     deadline = monotonic() + 55
     while monotonic() < deadline:
@@ -55,10 +61,13 @@ def wait_for_broker(home, broker, address, log_path):
     raise TimeoutError(f'Kafka broker did not become ready. See {log_path}')
 
 
+# передаём снимки в новую тему и читаем их обратно для сверки
+# rows -> записи до отправки. records -> записи после чтения из Kafka
 def send_and_receive(home, address, rows):
     topic = f'sim-snapshots-{uuid4().hex[:8]}'
     tool(home, 'topics', '--bootstrap-server', address, '--create', '--topic', topic,
          '--partitions', '3', '--replication-factor', '1')
+    # номер зоны до разделителя служит ключом, JSON после него содержит весь снимок
     batch = ''.join(f'{row[1]}|{json.dumps(dict(zip(FIELDS, row)), separators=(",", ":"))}\n'
                     for row in rows)
     tool(home, 'console-producer', '--bootstrap-server', address, '--topic', topic,
@@ -76,6 +85,8 @@ def send_and_receive(home, address, rows):
     return topic, records
 
 
+# запускаем брокер, прогоняем снимки через Kafka и пишем CSV и отчёт
+# --output -> папка, из которой Spark затем возьмёт snapshots.csv
 def run():
     parser = argparse.ArgumentParser(description='Validate a local Kafka round trip for the SIM project.')
     parser.add_argument('--kafka-home', type=Path, required=True)

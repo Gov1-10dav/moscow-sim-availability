@@ -20,24 +20,30 @@ from build_data import build_database, PROJECT, SOURCES
 RUNTIME = Path(os.environ['SIM_BI_RUNTIME'])
 DATA = RUNTIME / 'analytics.sqlite'
 USER = 'course'
+# доля -> сумма доступных пар, делённая на сумму валидных после фильтров
+# NULLIF возвращает пустое значение, если знаменатель равен нулю
 BEFORE = '100.0 * SUM(before_count) / NULLIF(SUM(valid), 0)'
 AFTER = '100.0 * SUM(after_count) / NULLIF(SUM(valid), 0)'
 CHANGE = '100.0 * (SUM(after_count) - SUM(before_count)) / NULLIF(SUM(valid), 0)'
 COMPLETENESS = '100.0 * SUM(valid) / NULLIF(SUM(planned), 0)'
 
 
+# задаём показатель для готового значения из столбца таблицы
+# name -> имя поля. label -> подпись, которую увидит пользователь
 def column(name, label):
     return {'expressionType': 'SIMPLE', 'column': {'column_name': name}, 'sqlExpression': None,
             'aggregate': 'MAX', 'datasourceWarning': False, 'hasCustomLabel': True,
             'label': label, 'optionName': 'metric_' + name}
 
 
+# задаём показатель по SQL-выражению, например долю доступных пар
 def sql_metric(expression, label, key):
     return {'expressionType': 'SQL', 'column': None, 'sqlExpression': expression,
             'aggregate': None, 'datasourceWarning': False, 'hasCustomLabel': True,
             'label': label, 'optionName': 'metric_' + key}
 
 
+# ищем существующую запись по переданным полям или создаём новую
 def one_or_new(model, **key):
     existing = db.session.execute(select(model).filter_by(**key)).scalar_one_or_none()
     if existing is not None:
@@ -47,6 +53,8 @@ def one_or_new(model, **key):
     return result
 
 
+# подключаем таблицу SQLite как источник для графиков Superset
+# column_labels -> названия полей в интерфейсе
 def physical_dataset(database, table, column_labels):
     dataset = one_or_new(SqlaTable, table_name=table, database_id=database.id)
     dataset.database = database
@@ -68,6 +76,8 @@ def physical_dataset(database, table, column_labels):
     return dataset
 
 
+# создаём или обновляем график и сохраняем настройки запроса
+# viz -> тип графика. previous -> старое название для обновления графика
 def chart(dataset, name, viz, fields, metrics, params, *, previous=None):
     plot = db.session.execute(select(Slice).filter_by(slice_name=name)).scalar_one_or_none()
     if plot is None:
@@ -95,6 +105,7 @@ def chart(dataset, name, viz, fields, metrics, params, *, previous=None):
     return plot
 
 
+# задаём столбчатый график, подписи осей и формат чисел
 def bars(dataset, name, axis, metrics, *, x_title, y_title, digits=',.0f',
          upper=None, previous=None):
     return chart(dataset, name, 'echarts_timeseries_bar', [axis], metrics, {
@@ -110,6 +121,8 @@ def bars(dataset, name, axis, metrics, *, x_title, y_title, digits=',.0f',
     }, previous=previous)
 
 
+# собираем страницу дашборда из строк с графиками и пояснений
+# slug -> часть адреса. rows -> графики по строкам с указанием ширины
 def board(name, slug, rows, intro, filters=None, *, intro_height=16, notes_before=None):
     dashboard = one_or_new(Dashboard, slug=slug)
     dashboard.dashboard_title = name
@@ -124,6 +137,7 @@ def board(name, slug, rows, intro, filters=None, *, intro_height=16, notes_befor
         'HEADER_ID': {'id': 'HEADER_ID', 'type': 'HEADER', 'meta': {'text': name}},
     }
 
+    # добавляем текстовый блок на всю ширину строки
     def add_note(key, text, height):
         row_key, note_key = f'ROW-{key}', f'MARKDOWN-{key}'
         grid['GRID_ID']['children'].append(row_key)
@@ -157,6 +171,8 @@ def board(name, slug, rows, intro, filters=None, *, intro_height=16, notes_befor
     return dashboard
 
 
+# добавляем фильтры по зоне, типу дня и радиусу
+# all_radii -> график, который всегда сравнивает все радиусы
 def native_filters(dataset, plots, *, all_radii):
     filters = []
     for name, label, default in [('zone', 'Условная зона', 'Жилая зона'),
@@ -180,6 +196,7 @@ def native_filters(dataset, plots, *, all_radii):
     return filters
 
 
+# показываем опубликованные городом итоги, средние за сутки и максимум за один день
 def city_dashboard(database):
     totals = physical_dataset(database, 'city_totals_2021', {'period': 'Период', 'trips_m': 'Поездки, млн'})
     seasons = physical_dataset(database, 'city_seasons', {'season': 'Год сезона', 'trips_m': 'Поездки, млн'})
@@ -217,6 +234,7 @@ def city_dashboard(database):
     )
 
 
+# показываем расчёты модели до и после переноса, полноту и влияние радиуса
 def model_dashboard(database):
     availability = physical_dataset(
         database, 'availability',
@@ -262,6 +280,7 @@ def model_dashboard(database):
     )
 
 
+# собираем SQLite, подключаем учебную учётную запись и сохраняем оба дашборда
 def seed():
     build_database(DATA, PROJECT / 'data/metrics-1.csv')
     with BI_APP.test_request_context():

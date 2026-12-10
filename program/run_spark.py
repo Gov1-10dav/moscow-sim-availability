@@ -11,6 +11,8 @@ from experiment import experiment, radii, x_site
 from snapshots import SNAPSHOT_COUNT, original_snapshots, write_snapshots
 
 
+# SNAPSHOT_SCHEMA -> имена и типы полей входного CSV
+# GROUP -> признаки, по которым считаем отдельный результат
 SNAPSHOT_SCHEMA = ('slot INT, zone INT, weekend INT, period INT, '
                    'west INT, center INT, east INT')
 GROUP = ('zone', 'weekend', 'period', 'radius')
@@ -18,6 +20,8 @@ ZONES = ('Деловой узел', 'Жилая зона', 'Рекреацион
 PERIODS = ('08:00–10:00', '12:00–14:00', '18:00–20:00', '20:00–22:00')
 
 
+# для каждой точки и радиуса отмечаем, какие площадки входят в зону поиска
+# w, c, e -> 1 для площадки внутри радиуса и 0 для площадки за его пределами
 def masks(spark):
     """Prepare a six-row spatial join dimension for the model's geometry."""
     records = [
@@ -29,10 +33,12 @@ def masks(spark):
     return spark.sql('SELECT * FROM VALUES ' + sql_rows + ' AS m(radius, origin, w, c, e)')
 
 
+# готовим Parquet для расчёта. copies -> число повторов исходного набора
 def save_snapshots(spark, original_path, path, copies, workers):
     # Repeat independently keyed rows only to stress the pipeline.
     # This leaves the rate profile and availability unchanged.
-    base = spark.read.parquet(original_path.as_uri())
+    # Передаём Hadoop обычные пути, чтобы пробелы и кириллица не кодировались как URL.
+    base = spark.read.parquet(str(original_path))
     base = base.withColumn('base_key', F.col('slot') * 3 + F.col('zone'))
     rows = spark.range(0, SNAPSHOT_COUNT * copies, numPartitions=workers)
     data = (
@@ -43,11 +49,13 @@ def save_snapshots(spark, original_path, path, copies, workers):
             'period', 'west', 'center', 'east',
         )
     )
-    data.write.partitionBy('zone', 'weekend').parquet(path.as_uri())
+    data.write.partitionBy('zone', 'weekend').parquet(str(path))
 
 
+# проверяем доступность по снимкам до и после переноса и собираем итоги по группам
+# near_before и near_after -> число самокатов рядом с точкой в каждом сценарии
 def calculate(spark, path):
-    snapshots = spark.read.parquet(path.as_uri())
+    snapshots = spark.read.parquet(str(path))
     west, center, east = [F.col(name) for name in ('west', 'center', 'east')]
     move_west = F.when((west == 0) & (center == 0) & (east >= 2), 1).otherwise(0)
     move_east = F.when((east == 0) & (center == 0) & (west >= 2), 1).otherwise(0)
@@ -58,6 +66,7 @@ def calculate(spark, path):
         ((west + move_west - move_east) * w + center * c +
          (east + move_east - move_west) * e).alias('near_after')
     )
+    # planned считает все проверки, valid считает и нули, но пропускает NULL
     return nearby.groupBy(*GROUP).agg(
         F.count('*').alias('planned'),
         F.count('near_before').alias('valid'),
@@ -67,6 +76,8 @@ def calculate(spark, path):
     ).orderBy(*GROUP).collect()
 
 
+# сверяем счётчики Spark с контрольным расчётом из experiment.py
+# для нагрузочного набора умножаем контрольные счётчики на число повторов
 def validate(records, copies):
     reference, _ = experiment()
     observed = {
@@ -82,6 +93,8 @@ def validate(records, copies):
             raise RuntimeError('Unexpected number of scheduled point–time pairs')
 
 
+# добавляем к счётчикам проценты доступности и полноты и сохраняем их в CSV
+# records -> по одной строке на зону, тип дня, окно и радиус
 def save_metrics(path, records):
     with path.open('w', encoding='utf-8-sig', newline='') as stream:
         writer = csv.writer(stream, delimiter=';')
@@ -99,6 +112,8 @@ def save_metrics(path, records):
                              *(f'{x:.2f}'.replace('.', ',') for x in values)])
 
 
+# запускаем Spark, читаем CSV и повторяем расчёт для каждого значения --copies
+# если --input-csv передан, берём указанный файл. Иначе генерируем снимки сами
 def run():
     parser = argparse.ArgumentParser(description='Run the coursework experiment in Apache Spark.')
     parser.add_argument('--output', type=Path, required=True, help='New directory for data and results')
@@ -117,7 +132,7 @@ def run():
         .config('spark.driver.bindAddress', '127.0.0.1')
         .config('spark.driver.host', '127.0.0.1')
         .config('spark.sql.shuffle.partitions', str(max(4, options.workers * 2)))
-        .config('spark.sql.warehouse.dir', (root / 'warehouse').as_uri())
+        .config('spark.sql.warehouse.dir', str(root / 'warehouse'))
         .config('spark.local.dir', str(root / 'spark-tmp'))
     )
     spark = builder.getOrCreate()
@@ -130,7 +145,7 @@ def run():
         else:
             input_csv = options.input_csv.resolve(strict=True)
         source = root / 'model_input.parquet'
-        spark.read.schema(SNAPSHOT_SCHEMA).csv(input_csv.as_uri()).write.parquet(source.as_uri())
+        spark.read.schema(SNAPSHOT_SCHEMA).csv(str(input_csv)).write.parquet(str(source))
         for copies in options.copies:
             output = root / f'snapshots-{copies}.parquet'
             start = perf_counter()

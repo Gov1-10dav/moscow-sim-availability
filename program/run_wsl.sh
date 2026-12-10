@@ -1,6 +1,8 @@
 #!/bin/sh
+# подготавливаем окружение и передаём параметры в расчёт Spark
 set -eu
 
+# --windows-packages -> путь к установленным пакетам PySpark и Py4J для запуска из WSL
 if [ "${1:-}" = "--windows-packages" ]; then
     windows_packages=$2
     shift 2
@@ -12,5 +14,6 @@ if [ "${1:-}" = "--windows-packages" ]; then
     export SPARK_HOME="$windows_packages/pyspark"
 fi
 
+# Spark работает локально. "$@" передаёт оставшиеся параметры в Python
 export SPARK_LOCAL_IP=127.0.0.1
 python3 "$(dirname -- "$0")/run_spark.py" "$@"
