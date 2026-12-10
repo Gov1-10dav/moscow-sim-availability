@@ -1,12 +1,13 @@
 import csv
+from importlib import import_module
 from random import Random
 
-from experiment import poisson, rates
+model = import_module('04_experiment')
 
 
 # FIELDS -> порядок полей в сообщении Kafka и в строке CSV
 FIELDS = ('slot', 'zone', 'weekend', 'period', 'west', 'center', 'east')
-SNAPSHOT_COUNT = 28 * 4 * 8 * len(rates)
+SNAPSHOT_COUNT = 28 * 4 * 8 * len(model.rates)
 
 
 # создаём по снимку для каждой зоны в каждый запланированный момент
@@ -19,8 +20,8 @@ def original_snapshots():
         for period in range(4):
             for sample in range(8):
                 slot = day * 32 + period * 8 + sample
-                for zone in range(len(rates)):
-                    counts = [poisson(rate, rng) for rate in rates[zone][weekend][period]]
+                for zone in range(len(model.rates)):
+                    counts = [model.poisson(rate, rng) for rate in model.rates[zone][weekend][period]]
                     if (slot + 13 * zone) % 31 == 0:
                         counts = [None, None, None]
                     yield slot, zone, weekend, period, *counts

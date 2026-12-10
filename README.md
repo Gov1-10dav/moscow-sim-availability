@@ -14,7 +14,7 @@
 В Linux или WSL установите `uv` и запустите команду из корня репозитория.
 
 ```sh
-sh bi/run.sh
+sh bi/07_run.sh
 ```
 
 Скрипт подготовит окружение и покажет путь к локальному паролю. Логин — `course`. После запуска откройте нужный дашборд.
@@ -30,7 +30,7 @@ sh bi/run.sh
 
 ```sh
 python -m pip install -r program/requirements.txt
-sh program/run_pipeline.sh /path/to/kafka_2.13-4.1.2.tgz demo-run
+sh program/01_run_pipeline.sh /path/to/kafka_2.13-4.1.2.tgz demo-run
 ```
 
 Проверочные метрики будут записаны в `demo-run/spark/metrics-1.csv`. Чтобы построить дашборд по новому запуску, используйте этот файл вместо `data/metrics-1.csv` и перезапустите BI.

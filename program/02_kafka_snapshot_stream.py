@@ -3,12 +3,13 @@ import argparse
 import json
 import os
 import subprocess
+from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 from uuid import uuid4
 
-from snapshots import FIELDS, original_snapshots, write_snapshots
+snapshots = import_module('03_snapshots')
 
 
 # запускаем штатный скрипт Kafka и получаем его вывод
@@ -68,7 +69,7 @@ def send_and_receive(home, address, rows):
     tool(home, 'topics', '--bootstrap-server', address, '--create', '--topic', topic,
          '--partitions', '3', '--replication-factor', '1')
     # номер зоны до разделителя служит ключом, JSON после него содержит весь снимок
-    batch = ''.join(f'{row[1]}|{json.dumps(dict(zip(FIELDS, row)), separators=(",", ":"))}\n'
+    batch = ''.join(f'{row[1]}|{json.dumps(dict(zip(snapshots.FIELDS, row)), separators=(",", ":"))}\n'
                     for row in rows)
     tool(home, 'console-producer', '--bootstrap-server', address, '--topic', topic,
          '--property', 'parse.key=true', '--property', 'key.separator=|',
@@ -78,7 +79,7 @@ def send_and_receive(home, address, rows):
         '--from-beginning', '--max-messages', str(len(rows)), '--timeout-ms', '45000',
     ).stdout
     decoded = [json.loads(line) for line in received.splitlines() if line.strip()]
-    records = sorted((tuple(record[field] for field in FIELDS) for record in decoded),
+    records = sorted((tuple(record[field] for field in snapshots.FIELDS) for record in decoded),
                      key=lambda row: (row[0], row[1]))
     if records != rows:
         raise RuntimeError('Kafka round trip did not preserve the original snapshots')
@@ -103,7 +104,7 @@ def run():
     output.mkdir(parents=True, exist_ok=False)
     log_path = output / 'broker.log'
     address = f'127.0.0.1:{args.broker_port}'
-    rows = list(original_snapshots())
+    rows = list(snapshots.original_snapshots())
     with TemporaryDirectory(prefix='sim-kafka-') as scratch:
         root = Path(scratch)
         settings = root / 'server.properties'
@@ -119,7 +120,7 @@ def run():
             try:
                 wait_for_broker(home, broker, address, log_path)
                 topic, received = send_and_receive(home, address, rows)
-                write_snapshots(output / 'snapshots.csv', received)
+                snapshots.write_snapshots(output / 'snapshots.csv', received)
                 report = {
                     'topic': topic, 'partitions': 3, 'sent': len(rows), 'received': len(received),
                     'missing_snapshots': sum(row[4] is None for row in received),

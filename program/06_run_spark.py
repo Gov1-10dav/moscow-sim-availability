@@ -2,13 +2,14 @@ import argparse
 import csv
 import json
 import sys
+from importlib import import_module
 from pathlib import Path
 from time import perf_counter
 
 from pyspark.sql import SparkSession, functions as F
 
-from experiment import experiment, radii, x_site
-from snapshots import SNAPSHOT_COUNT, original_snapshots, write_snapshots
+model = import_module('04_experiment')
+snapshot_source = import_module('03_snapshots')
 
 
 # SNAPSHOT_SCHEMA -> имена и типы полей входного CSV
@@ -25,8 +26,8 @@ PERIODS = ('08:00–10:00', '12:00–14:00', '18:00–20:00', '20:00–22:00')
 def masks(spark):
     """Prepare a six-row spatial join dimension for the model's geometry."""
     records = [
-        (radius, origin, *(int((site - origin) ** 2 + 80 ** 2 <= radius ** 2) for site in x_site))
-        for radius in radii
+        (radius, origin, *(int((site - origin) ** 2 + 80 ** 2 <= radius ** 2) for site in model.x_site))
+        for radius in model.radii
         for origin in (-200, 200)
     ]
     sql_rows = ', '.join('(' + ', '.join(map(str, row)) + ')' for row in records)
@@ -40,12 +41,13 @@ def save_snapshots(spark, original_path, path, copies, workers):
     # Передаём Hadoop обычные пути, чтобы пробелы и кириллица не кодировались как URL.
     base = spark.read.parquet(str(original_path))
     base = base.withColumn('base_key', F.col('slot') * 3 + F.col('zone'))
-    rows = spark.range(0, SNAPSHOT_COUNT * copies, numPartitions=workers)
+    snapshot_count = snapshot_source.SNAPSHOT_COUNT
+    rows = spark.range(0, snapshot_count * copies, numPartitions=workers)
     data = (
-        rows.withColumn('base_key', F.pmod('id', F.lit(SNAPSHOT_COUNT)).cast('int'))
+        rows.withColumn('base_key', F.pmod('id', F.lit(snapshot_count)).cast('int'))
         .join(F.broadcast(base), 'base_key')
         .select(
-            F.expr(f'id DIV {SNAPSHOT_COUNT}').alias('replica'), 'slot', 'zone', 'weekend',
+            F.expr(f'id DIV {snapshot_count}').alias('replica'), 'slot', 'zone', 'weekend',
             'period', 'west', 'center', 'east',
         )
     )
@@ -76,10 +78,10 @@ def calculate(spark, path):
     ).orderBy(*GROUP).collect()
 
 
-# сверяем счётчики Spark с контрольным расчётом из experiment.py
+# сверяем счётчики Spark с контрольным расчётом из 04_experiment.py
 # для нагрузочного набора умножаем контрольные счётчики на число повторов
 def validate(records, copies):
-    reference, _ = experiment()
+    reference, _ = model.experiment()
     observed = {
         tuple(row[name] for name in GROUP): [row[n] for n in ('valid', 'before', 'after', 'supply')]
         for row in records
@@ -141,7 +143,7 @@ def run():
     try:
         if options.input_csv is None:
             input_csv = root / 'model_input.csv'
-            write_snapshots(input_csv, original_snapshots())
+            snapshot_source.write_snapshots(input_csv, snapshot_source.original_snapshots())
         else:
             input_csv = options.input_csv.resolve(strict=True)
         source = root / 'model_input.parquet'

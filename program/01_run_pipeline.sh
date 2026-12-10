@@ -3,7 +3,7 @@
 set -eu
 
 if [ "$#" -lt 2 ]; then
-    printf '%s\n' 'Usage: sh run_pipeline.sh KAFKA_ARCHIVE NEW_OUTPUT_DIR [--windows-packages PATH]'
+    printf '%s\n' 'Usage: sh 01_run_pipeline.sh KAFKA_ARCHIVE NEW_OUTPUT_DIR [--windows-packages PATH]'
     exit 2
 fi
 
@@ -26,6 +26,6 @@ trap 'case "$runtime" in /tmp/sim-kafka-runtime.*) rm -rf -- "$runtime";; esac' 
 mkdir -- "$output"
 tar -xzf "$archive" -C "$runtime"
 # Kafka готовит snapshots.csv, Spark берёт его для обычного и нагрузочного прогонов
-python3 "$project/kafka_snapshot_stream.py" --kafka-home "$runtime/kafka_2.13-4.1.2" --output "$output/kafka"
-sh "$project/run_wsl.sh" "$@" --input-csv "$output/kafka/snapshots.csv" \
+python3 "$project/02_kafka_snapshot_stream.py" --kafka-home "$runtime/kafka_2.13-4.1.2" --output "$output/kafka"
+sh "$project/05_run_wsl.sh" "$@" --input-csv "$output/kafka/snapshots.csv" \
     --output "$output/spark" --copies 1 1000

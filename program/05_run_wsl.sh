@@ -16,4 +16,4 @@ fi
 
 # Spark работает локально. "$@" передаёт оставшиеся параметры в Python
 export SPARK_LOCAL_IP=127.0.0.1
-python3 "$(dirname -- "$0")/run_spark.py" "$@"
+python3 "$(dirname -- "$0")/06_run_spark.py" "$@"

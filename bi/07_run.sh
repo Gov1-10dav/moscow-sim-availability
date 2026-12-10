@@ -7,7 +7,7 @@ runtime=${SIM_BI_RUNTIME:-"$project/.local"}
 mkdir -p "$runtime"
 runtime=$(CDPATH= cd -- "$runtime" && pwd)
 export SIM_BI_RUNTIME="$runtime"
-export SUPERSET_CONFIG_PATH="$project/superset_config.py"
+export SUPERSET_CONFIG_PATH="$project/08_superset_config.py"
 export FLASK_APP=superset
 python=${SIM_BI_PYTHON:-"$runtime/venv/bin/python"}
 # если окружение ещё не создано, ставим зависимости из requirements.txt
@@ -39,7 +39,7 @@ launcher="$(dirname -- "$python")/superset"
 # подготавливаем служебную базу Superset и загружаем настройки дашбордов
 "$launcher" db upgrade
 "$launcher" init
-"$python" "$project/seed_dashboards.py"
+"$python" "$project/09_seed_dashboards.py"
 printf '\n%s\n' 'http://localhost:8089/superset/dashboard/sim-city/'
 printf '%s\n' 'http://localhost:8089/superset/dashboard/sim-availability/'
 printf '%s\n' 'Login: course' "Password file: $runtime/password"

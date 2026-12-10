@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+from importlib import import_module
 from pathlib import Path
 
 from flask import g
@@ -15,7 +16,7 @@ from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 
-from build_data import build_database, PROJECT, SOURCES
+data_builder = import_module('10_build_data')
 
 RUNTIME = Path(os.environ['SIM_BI_RUNTIME'])
 DATA = RUNTIME / 'analytics.sqlite'
@@ -223,8 +224,8 @@ def city_dashboard(database):
         [[(comparison, 12)], [(average, 8), (day, 4)], [(trend, 12)]],
         '**Сезон включает август.** В 2021 году за весь сезон состоялось **8,6 млн поездок**, '
         'из них **1,8 млн** в августе. Итоги приведены по опубликованным округлённым значениям.\n\n'
-        f'[Исследование за 2021 год]({SOURCES[2021]}) · [2024 год]({SOURCES[2024]}) · '
-        f'[2025 год]({SOURCES[2025]})',
+        f'[Исследование за 2021 год]({data_builder.SOURCES[2021]}) · [2024 год]({data_builder.SOURCES[2024]}) · '
+        f'[2025 год]({data_builder.SOURCES[2025]})',
         intro_height=13,
         notes_before={
             1: '**Почему среднее в августе выше?** В августе было **59 тыс. поездок за день** '
@@ -282,7 +283,7 @@ def model_dashboard(database):
 
 # собираем SQLite, подключаем учебную учётную запись и сохраняем оба дашборда
 def seed():
-    build_database(DATA, PROJECT / 'data/metrics-1.csv')
+    data_builder.build_database(DATA, data_builder.PROJECT / 'data/metrics-1.csv')
     with BI_APP.test_request_context():
         users = appbuilder.sm
         owner = users.find_user(username=USER)
